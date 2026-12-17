@@ -43,6 +43,11 @@ volatile int g_qstart_id;
 #define C_WARM    lv_color_hex(0xF58A4C)
 #define C_COOL    lv_color_hex(0x7CC0F8)
 #define C_CORAL   lv_color_hex(0xD97757)
+/* Page identity: each page has its own hue for its nav tab, card tint, card border and card labels,
+ * so you know where you are at a glance. It never colours data. */
+static const uint32_t PAGE_HUE[] = {0x4FB3FF, 0x2EC4B6, 0x9B7CFF, 0xE45FD0, 0xFF8A3D, 0xFF8A3D, 0xF5D547, 0xE07A5F};
+static lv_color_t s_hue;          /* hue of the page being built */
+static bool s_hue_on;
 #define C_WHITE   lv_color_hex(0xFFFFFF)
 #define C_BLACK   lv_color_hex(0x000000)
 
@@ -119,24 +124,24 @@ static lv_obj_t *lbl_w(lv_obj_t *p, const lv_font_t *f, lv_color_t c, int x, int
 /* Small uppercase section label with tracking, like the sites' eyebrow text. */
 static lv_obj_t *kicker(lv_obj_t *p, int x, int y, const char *txt)
 {
-    return lbl(p, F_SMALL, C_MUTED, x, y, txt);
+    return lbl(p, F_SMALL, s_hue_on ? lv_color_mix(s_hue, C_TEXT, 215) : C_MUTED, x, y, txt);
 }
 /* Raised card: top-lit gradient, hairline border, soft drop shadow and a 1 px sheen on the top edge. */
 static lv_obj_t *card(lv_obj_t *p, int x, int y, int w, int h)
 {
     lv_obj_t *o = box(p, x, y, w, h);
-    lv_obj_set_style_bg_color(o, C_CARD, 0);
+    lv_obj_set_style_bg_color(o, s_hue_on ? lv_color_mix(s_hue, C_CARD, 26) : C_CARD, 0);   /* ~10% tint */
     lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(o, 14, 0);
-    lv_obj_set_style_border_color(o, C_LINE, 0);
+    lv_obj_set_style_border_color(o, s_hue_on ? lv_color_mix(s_hue, C_LINE, 100) : C_LINE, 0);
     lv_obj_set_style_border_width(o, 1, 0);
     lv_obj_set_style_shadow_color(o, C_BLACK, 0);
     lv_obj_set_style_shadow_width(o, 22, 0);
     lv_obj_set_style_shadow_offset_y(o, 8, 0);
     lv_obj_set_style_shadow_opa(o, LV_OPA_80, 0);
     lv_obj_set_style_pad_all(o, PAD, 0);
-    lv_obj_t *sheen = rect(o, 16 - PAD, 1 - PAD, w - 32, 1, C_WHITE, 0);
-    lv_obj_set_style_bg_opa(sheen, 34, 0);
+    lv_obj_t *sheen = rect(o, 16 - PAD, 1 - PAD, w - 32, 1, s_hue_on ? s_hue : C_WHITE, 0);
+    lv_obj_set_style_bg_opa(sheen, s_hue_on ? 90 : 34, 0);
     lv_obj_add_flag(sheen, LV_OBJ_FLAG_IGNORE_LAYOUT);
     return o;
 }
@@ -468,7 +473,12 @@ static void show_page(int idx)
         bool on = i == idx;
         show(s_tiles[i], on);
         show(s_nav_hl[i], on);
-        lv_color_t c = on ? C_ACCENT : C_MUTED;
+        lv_color_t hue = lv_color_hex(PAGE_HUE[i]);
+        lv_color_t c = on ? hue : C_MUTED;
+        if (on) {
+            lv_obj_set_style_bg_color(s_nav_hl[i], hue, 0);
+            lv_obj_set_style_border_color(s_nav_hl[i], hue, 0);
+        }
         set_col(s_nav_l[i], on ? C_TEXT : C_MUTED);
         for (int k = 0; k < s_nav_ico_n[i]; k++) {
             if (lv_obj_check_type(s_nav_ico[i][k], &lv_label_class)) set_col(s_nav_ico[i][k], c);
@@ -1272,14 +1282,14 @@ void ui_create(void)
     lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
     for (int i = 0; i < NPAGES; i++) /* shown/hidden by the nav bar: no swipe, no animation */
         s_tiles[i] = box(scr, 0, TOPBAR_H, LCD_H_RES, PAGE_H);
-    build_ambient(s_tiles[0]);
-    build_services(s_tiles[1]);
-    build_storage(s_tiles[2]);
-    build_media(s_tiles[3]);
-    build_printer(s_tiles[4]);
-    build_queue(s_tiles[5]);
-    build_power(s_tiles[6]);
-    build_claude(s_tiles[7]);
+    void (*const builders[NPAGES])(lv_obj_t *) = {build_ambient, build_services, build_storage, build_media,
+                                                  build_printer, build_queue, build_power, build_claude};
+    s_hue_on = true;
+    for (int i = 0; i < NPAGES; i++) {
+        s_hue = lv_color_hex(PAGE_HUE[i]);
+        builders[i](s_tiles[i]);
+    }
+    s_hue_on = false;
     build_nav(scr);
     build_topbar(scr);
     show_page(0);

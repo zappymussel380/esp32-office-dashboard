@@ -42,6 +42,18 @@
   .bar.g > i { background:var(--green); } .bar.b > i { background:var(--blue); }
   .warm { color:var(--warm); } .cool { color:var(--cool); } .coral { color:var(--coral); } .bar.a > i { background:var(--amber); } .bar.r > i { background:var(--red); }
   .tiles { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-top:8px; }
+  /* Page identity: each section has its own hue for its cards, labels and nav link (same as the board).
+     It never colours data; green/amber/red/blue keep their meanings. */
+  #today, a[href="#today"] { --h:#4fb3ff; } #services, a[href="#services"] { --h:#2ec4b6; }
+  #storage, a[href="#storage"] { --h:#9b7cff; } #media, a[href="#media"] { --h:#e45fd0; }
+  #printer, a[href="#printer"] { --h:#ff8a3d; } #power, a[href="#power"] { --h:#f5d547; }
+  #claude, a[href="#claude"] { --h:#e07a5f; }
+  section .card { background:color-mix(in srgb, var(--h) 10%, var(--card)); border-color:color-mix(in srgb, var(--h) 39%, var(--line));
+                  box-shadow:inset 0 1px 0 color-mix(in srgb, var(--h) 35%, transparent); }
+  section .card .k { color:color-mix(in srgb, var(--h) 84%, var(--text)); }
+  section > h2 { color:color-mix(in srgb, var(--h) 70%, var(--text)); }
+  nav a[href] { color:color-mix(in srgb, var(--h) 75%, var(--text)); border-color:color-mix(in srgb, var(--h) 35%, var(--line)); }
+  nav a[href]:hover { color:var(--text); border-color:var(--h); background:color-mix(in srgb, var(--h) 14%, transparent); }
   .problem { padding:8px 0; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; }
   .swatch { width:6px; height:18px; border-radius:3px; border:1px solid rgba(255,255,255,.25); display:inline-block; vertical-align:-4px; margin-right:10px; }
   svg.spark { width:100%; height:46px; display:block; margin-top:8px; }

@@ -63,3 +63,7 @@ firmware/sim/build.sh firmware/main/mock_dash.json /tmp/pages /path/to/python-wi
 ## Not in this repository
 
 Secrets (`.env`, API keys, Wi-Fi credentials, client certificates) are never committed; the board keeps its own in NVS. The prepaid electricity meter source is private and not included; without it the two balance cards on the Power page stay empty.
+
+## License
+
+MIT. See [LICENSE](LICENSE). The Bambu Lab A1 product photo on the Printer page belongs to Bambu Lab.
