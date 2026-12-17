@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""Host collector for the office dashboard (runs on the Proxmox host as root, every 5 min).
+
+Writes /var/lib/dash/host.json (bind-mounted read-only into spyglass CT109):
+  drives  : SMART health/temp/POH via `smartctl -n standby` (never spins up a sleeping disk)
+  arrays  : btrfs RAID1 (device stats, missing devices, last scrub) and md RAID (mdstat, last check)
+  ctr     : docker containers in the listed LXCs via `pct exec <id> -- docker ps -a`
+  host    : CPU %, RAM %, CPU package temp, uptime, load (from /proc and hwmon)
+  space   : used/size GB per storage mount
+  lxc     : `pct list` (id, name, status) - no Proxmox API token needed
+Read-only: it changes nothing on the host or in the containers.
+"""
+import datetime as dt
+import json
+import os
+import re
+import subprocess
+import time
+
+os.environ["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+OUT = os.environ.get("DASH_HOST_JSON", "/var/lib/dash/host.json")
+DOCKER_CTS = [int(x) for x in os.environ.get("DASH_DOCKER_CTS", "100,102,103,105").split(",")]
+# {"<drive serial>": "<friendly name>", ...}; drives not listed keep their kernel name
+NAMES_BY_SERIAL = {}
+try:
+    with open(os.environ.get("DASH_DRIVE_NAMES", "/etc/dash/drive-names.json")) as _f:
+        NAMES_BY_SERIAL = json.load(_f)
+except (OSError, ValueError):
+    pass
+BTRFS_ARRAYS = {"blackpearl": "/mnt/blackpearl"}   # multi-device btrfs RAID1
+MD_ARRAYS = {"calypso": ("md0", "/mnt/calypso")}    # md RAID1 (btrfs single on top)
+
+
+def run(cmd, timeout=30):
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return p.returncode, p.stdout
+    except (subprocess.TimeoutExpired, FileNotFoundError) as e:
+        return -1, str(e)
+
+
+LAST_PATH = "/var/lib/dash-host-collect/drives-last.json"
+
+
+def csv_last_temp(name: str):
+    """Fallback: last temperature drivetemp-log recorded for this drive -> (epoch, temp)."""
+    try:
+        rows = [l.rstrip("\n").split(",") for l in open("/var/log/drivetemp.csv") if f",{name}," in l]
+    except OSError:
+        return None
+    for ts, _, t in reversed(rows):
+        if t.strip().lstrip("-").isdigit():
+            try:
+                return int(dt.datetime.strptime(ts, "%Y-%m-%d %H:%M:%S").timestamp()), int(t)
+            except ValueError:
+                return None
+    return None
+
+
+def with_last_seen(drv: list) -> list:
+    """Spun-down drives are not woken for SMART; show their last reading (with when it was taken)."""
+    try:
+        last = json.load(open(LAST_PATH))
+    except (OSError, ValueError):
+        last = {}
+    now = int(time.time())
+    for d in drv:
+        if d.get("state") == "active" and d.get("temp") is not None:
+            last[d["name"]] = {k: d[k] for k in ("smart", "temp", "poh") if k in d} | {"at": now}
+        elif d.get("state") == "standby" and d["name"] not in last:
+            seen = csv_last_temp(d["name"])
+            if seen:
+                d["temp"], d["seen"] = seen[1], seen[0]
+        elif d.get("state") == "standby" and d["name"] in last:
+            prev = last[d["name"]]
+            d.update({k: prev[k] for k in ("smart", "temp", "poh") if k in prev})
+            d["seen"] = prev["at"]
+    try:
+        os.makedirs(os.path.dirname(LAST_PATH), exist_ok=True)
+        tmp = LAST_PATH + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(last, f)
+        os.replace(tmp, LAST_PATH)
+    except OSError:
+        pass
+    return drv
+
+
+def drives():
+    out = []
+    _, ls = run(["lsblk", "-dno", "NAME,SERIAL,TYPE"])
+    for line in ls.splitlines():
+        parts = line.split()
+        if len(parts) < 3 or parts[-1] != "disk" or not re.match(r"^(sd|nvme)", parts[0]):
+            continue
+        dev, serial = parts[0], parts[1]
+        name = NAMES_BY_SERIAL.get(serial, dev)
+        rc, js = run(["smartctl", "-n", "standby", "-j", "-H", "-A", f"/dev/{dev}"])
+        try:
+            j = json.loads(js)
+        except ValueError:
+            out.append({"name": name, "dev": dev, "smart": "?", "state": "unknown"})
+            continue
+        if rc >= 0 and rc & 2 and "smart_status" not in j:
+            out.append({"name": name, "dev": dev, "state": "standby"})  # asleep: not woken
+            continue
+        passed = (j.get("smart_status") or {}).get("passed")
+        attrs = {a["id"]: a["raw"]["value"] for a in (j.get("ata_smart_attributes") or {}).get("table", [])}
+        bad_attrs = {k: attrs.get(k, 0) for k in (5, 197, 198) if attrs.get(k, 0)}
+        smart = "ok" if passed and not bad_attrs else ("FAILING" if passed is False else ("WARN" if bad_attrs else "?"))
+        out.append({"name": name, "dev": dev, "state": "active", "smart": smart,
+                    "temp": (j.get("temperature") or {}).get("current"),
+                    "poh": (j.get("power_on_time") or {}).get("hours"), **({"attrs": bad_attrs} if bad_attrs else {})})
+    order = list(NAMES_BY_SERIAL.values())
+    out.sort(key=lambda d: order.index(d["name"]) if d["name"] in order else 99)
+    return out
+
+
+def scrub_info(mnt):
+    _, s = run(["btrfs", "scrub", "status", mnt])
+    started = re.search(r"Scrub started:\s+(.+)", s)
+    status = re.search(r"Status:\s+(\S+)", s)
+    errs = re.search(r"Error summary:\s+(.+)", s)
+    date = "-"
+    if started:
+        try:
+            date = dt.datetime.strptime(started.group(1).strip(), "%a %b %d %H:%M:%S %Y").strftime("%Y-%m-%d")
+        except ValueError:
+            date = started.group(1).strip()
+    ok = errs is not None and "no errors" in errs.group(1)
+    return f"{date} {'ok' if ok else (status.group(1) if status else '?')}", ok
+
+
+def btrfs_errs(mnt):
+    _, s = run(["btrfs", "device", "stats", mnt])
+    return sum(int(m) for m in re.findall(r"\s(\d+)$", s, re.M))
+
+
+def arrays():
+    out = []
+    for name, mnt in BTRFS_ARRAYS.items():
+        _, show = run(["btrfs", "filesystem", "show", mnt])
+        missing = "missing" in show.lower()
+        errs = btrfs_errs(mnt)
+        scrub, scrub_ok = scrub_info(mnt)
+        out.append({"name": name, "type": "btrfs-raid1", "ok": not missing and errs == 0 and scrub_ok,
+                    "errs": errs, "scrub": scrub, **({"note": "device missing"} if missing else {})})
+    mdstat = open("/proc/mdstat").read()
+    for name, (md, mnt) in MD_ARRAYS.items():
+        m = re.search(rf"^{md} : (\S+) (\S+) (.+)\n\s+\d+ blocks.*\[(\d+)/(\d+)\] \[([U_]+)\]", mdstat, re.M)
+        if not m:
+            out.append({"name": name, "type": "md-raid1", "ok": False, "errs": 0, "scrub": "-", "note": f"{md} not found"})
+            continue
+        members, want, have, flags = m.group(3), int(m.group(4)), int(m.group(5)), m.group(6)
+        faulty = re.findall(r"(\w+)\[\d+\]\(F\)", members)
+        _, jl = run(["journalctl", "-k", "--since", "-45d", "--no-pager", "-o", "short-iso", "-g", f"{md}: check done"])
+        last = jl.strip().splitlines()[-1][:10] if jl.strip() and not jl.startswith("-- No entries") else "-"
+        degraded = have < want
+        up = flags.count("U")
+        note = (f"Running on {up} of {len(flags)} disks" + (f", {', '.join(faulty)} failed" if faulty else "")) if degraded else ""
+        out.append({"name": name, "type": "md-raid1", "ok": not degraded and btrfs_errs(mnt) == 0,
+                    "errs": btrfs_errs(mnt), "scrub": f"{last} check", **({"note": note} if note else {})})
+    return out
+
+
+def health(state, status):
+    if state == "running":
+        if "(unhealthy)" in status:
+            return "unhealthy"
+        if "(health: starting)" in status:
+            return "starting"
+        return "healthy" if "(healthy)" in status else "running"
+    return {"restarting": "restarting", "paused": "paused", "created": "nohc", "dead": "dead"}.get(state, "exited")
+
+
+def containers():
+    out = []
+    _, lst = run(["pct", "list"])
+    names = {int(l.split()[0]): l.split()[-1] for l in lst.splitlines()[1:] if l.split() and l.split()[0].isdigit()}
+    running = {int(l.split()[0]) for l in lst.splitlines()[1:] if " running " in l}
+    for ct in DOCKER_CTS:
+        lxc = names.get(ct, str(ct))
+        if ct not in running:
+            out.append({"lxc": lxc, "name": f"CT{ct} down", "h": "dead"})
+            continue
+        rc, s = run(["pct", "exec", str(ct), "--", "docker", "ps", "-a", "--format", "{{json .}}"], timeout=40)
+        if rc != 0:
+            out.append({"lxc": lxc, "name": f"{lxc} docker?", "h": "unknown"})
+            continue
+        for line in s.splitlines():
+            try:
+                c = json.loads(line)
+            except ValueError:
+                continue
+            state, status = c.get("State", ""), c.get("Status", "")
+            if state == "exited" and status.startswith("Exited (0)"):
+                continue  # one-shot jobs (e.g. print-migrate) that finished cleanly
+            out.append({"lxc": lxc, "name": c.get("Names", "?"), "h": health(state, status)})
+    return out
+
+
+def cpu_times():
+    f = open("/proc/stat").readline().split()[1:]
+    v = list(map(int, f))
+    idle = v[3] + v[4]
+    return sum(v), idle
+
+
+def host():
+    t1, i1 = cpu_times()
+    time.sleep(1)
+    t2, i2 = cpu_times()
+    cpu = round(100 * (1 - (i2 - i1) / max(t2 - t1, 1)))
+    mem = {l.split(":")[0]: int(l.split()[1]) for l in open("/proc/meminfo")}
+    ram = round(100 * (1 - mem["MemAvailable"] / mem["MemTotal"]))
+    temp = None
+    for h in os.listdir("/sys/class/hwmon"):
+        base = f"/sys/class/hwmon/{h}"
+        try:
+            if open(f"{base}/name").read().strip() == "coretemp":
+                temp = round(int(open(f"{base}/temp1_input").read()) / 1000)
+        except OSError:
+            pass
+    return {"cpu": cpu, "ram": ram, "temp": temp, "up": int(float(open("/proc/uptime").read().split()[0])),
+            "load": float(open("/proc/loadavg").read().split()[0])}
+
+
+SPACE = {"blackpearl": "/mnt/blackpearl", "calypso": "/mnt/calypso", "dutchman": "/mnt/dutchman", "root": "/"}
+
+
+def space():
+    """Used / size in GB per mount (statvfs only: does not wake a spun-down disk)."""
+    out = []
+    for name, mnt in SPACE.items():
+        try:
+            st = os.statvfs(mnt)
+        except OSError:
+            continue
+        size = st.f_blocks * st.f_frsize
+        free = st.f_bavail * st.f_frsize
+        out.append({"n": name, "u": round((size - free) / 1e9), "s": round(size / 1e9)})
+    return out
+
+
+def mark_md_faulty(drives_list):
+    """SMART can pass while md has kicked a disk out: flag members marked (F) in /proc/mdstat."""
+    try:
+        md = open("/proc/mdstat").read()
+    except OSError:
+        return drives_list
+    bad = set(re.findall(r"(sd[a-z]+)\[\d+\]\(F\)", md))
+    for d in drives_list:
+        if d.get("dev") in bad:
+            d["fault"] = "failed in RAID"
+    return drives_list
+
+
+def lxcs():
+    _, lst = run(["pct", "list"])
+    out = []
+    for l in lst.splitlines()[1:]:
+        p = l.split()
+        if p and p[0].isdigit():
+            out.append({"id": int(p[0]), "name": p[-1], "st": p[1]})
+    return out
+
+
+def main():
+    t0 = time.time()
+    doc = {"ts": int(time.time()), "host": host(), "lxc": lxcs(), "drives": mark_md_faulty(with_last_seen(drives())), "arrays": arrays(), "space": space(),
+           "ctr": containers()}
+    doc["took_s"] = round(time.time() - t0, 1)
+    os.makedirs(os.path.dirname(OUT), exist_ok=True)
+    tmp = OUT + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(doc, f, separators=(",", ":"))
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, OUT)
+
+
+if __name__ == "__main__":
+    main()

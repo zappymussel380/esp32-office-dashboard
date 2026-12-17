@@ -1,0 +1,10 @@
+[Unit]
+Description=Collect host health (SMART, arrays, docker) for the office dashboard
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/dash-host-collect
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=120

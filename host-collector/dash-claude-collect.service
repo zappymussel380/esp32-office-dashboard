@@ -1,0 +1,11 @@
+[Unit]
+Description=Collect Claude usage (tokens, API-equivalent cost, plan limits) for the office dashboard
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/default/dash-claude-collect
+ExecStart=/usr/local/bin/dash-claude-collect
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=60

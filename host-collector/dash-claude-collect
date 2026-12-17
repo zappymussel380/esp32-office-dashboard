@@ -1,0 +1,239 @@
+#!/usr/bin/python3
+"""Claude usage for the office dashboard -> /var/lib/dash/claude.json (read by spyglass).
+
+Tokens and API-equivalent cost come from the Claude Code transcripts on this host, read incrementally
+(byte offsets kept in STATE), so a 100 MB transcript is only parsed once. Plan limits (5-hour and
+weekly) come from the account's usage endpoint and are only fetched when LIMITS_ENABLED is set in
+/etc/default/dash-claude-collect. The OAuth token is read from Claude Code's credentials file at
+call time and never written anywhere else; the output file only holds numbers.
+"""
+import glob, json, os, time, urllib.request
+from datetime import datetime, timedelta, timezone
+
+PROJECTS = "/root/.claude/projects"
+CREDS = "/root/.claude/.credentials.json"
+OUT = "/var/lib/dash/claude.json"
+STATE = "/var/lib/dash-host-collect/claude-state.json"
+IST = timezone(timedelta(hours=5, minutes=30))
+LIMITS_ENABLED = os.environ.get("LIMITS_ENABLED") == "1"
+LIMITS_EVERY = 300  # s; the limits change slowly and the endpoint is not ours to hammer
+FX_EVERY = 12 * 3600  # USD->INR reference rate (ECB via Frankfurter; open.er-api.com as fallback)
+FX_SOURCES = (("https://api.frankfurter.dev/v1/latest?from=USD&to=INR", lambda j: j["rates"]["INR"]),
+              ("https://open.er-api.com/v6/latest/USD", lambda j: j["rates"]["INR"]))
+
+# USD per million tokens: input, 5m cache write, 1h cache write, cache read, output.
+# platform.claude.com/docs/en/about-claude/pricing (checked 2026-12-17). Longest prefix wins.
+PRICES = {
+    "claude-fable-5-2": (8, 10, 16, 0.20, 40), "claude-mythos-5-2": (8, 10, 16, 0.20, 40),
+    "claude-fable-5-1": (10, 12.5, 20, 0.25, 50), "claude-mythos-5-1": (10, 12.5, 20, 0.25, 50),
+    "claude-fable-5": (10, 12.5, 20, 1, 50), "claude-mythos-5": (10, 12.5, 20, 1, 50),
+    "claude-opus-5-5": (4, 5, 8, 0.20, 20), "claude-opus-5": (5, 6.25, 10, 0.50, 25),
+    "claude-opus-4-8": (5, 6.25, 10, 0.50, 25), "claude-opus-4-7": (5, 6.25, 10, 0.50, 25),
+    "claude-opus-4-6": (5, 6.25, 10, 0.50, 25), "claude-opus-4-5": (5, 6.25, 10, 0.50, 25),
+    "claude-sonnet-5-5": (2, 2.5, 4, 0.10, 10), "claude-sonnet-5": (2, 2.5, 4, 0.20, 10),
+    "claude-sonnet-4-6": (3, 3.75, 6, 0.30, 15),
+    "claude-haiku-5-5": (0.10, 0.125, 0.20, 0.01, 0.50), "claude-haiku-4-5": (1, 1.25, 2, 0.10, 5),
+}
+HAIKU55_LONG = (0.50, 0.625, 1, 0.05, 2.50)  # prompts over 100k tokens
+
+
+def price(model, prompt_tokens):
+    if model.startswith("claude-haiku-5-5") and prompt_tokens > 100_000:
+        return HAIKU55_LONG
+    best = max((k for k in PRICES if model.startswith(k)), key=len, default=None)
+    return PRICES.get(best)
+
+
+def nice_model(m):
+    # claude-opus-5-5 -> Opus 5.5
+    if not m:
+        return ""
+    parts = m.replace("claude-", "").split("-")
+    if not parts or not parts[0]:
+        return m
+    ver = ".".join(p for p in parts[1:] if p.isdigit() and len(p) <= 2)
+    return f"{parts[0].capitalize()} {ver}".strip()
+
+
+def load_state():
+    try:
+        with open(STATE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_json(path, obj, mode=0o644):
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(obj, f, separators=(",", ":"))
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def scan(st):
+    files = st.setdefault("files", {})
+    days = st.setdefault("days", {})
+    seen = st.setdefault("seen", {})      # message id -> day, to count each API response once
+    last = st.setdefault("last", {"t": "", "model": ""})
+    keep = (datetime.now(IST) - timedelta(days=40)).strftime("%Y-%m-%d")
+    live = set()
+    for path in glob.glob(PROJECTS + "/**/*.jsonl", recursive=True):
+        live.add(path)
+        try:
+            s = os.stat(path)
+        except OSError:
+            continue
+        rec = files.get(path)
+        if not rec or rec["ino"] != s.st_ino or s.st_size < rec["off"]:
+            rec = {"ino": s.st_ino, "off": 0}
+        if s.st_size == rec["off"]:
+            files[path] = rec
+            continue
+        with open(path, "rb") as f:
+            f.seek(rec["off"])
+            data = f.read()
+        end = data.rfind(b"\n") + 1          # leave a half-written last line for the next run
+        for line in data[:end].splitlines():
+            if b'"usage"' not in line or b'"assistant"' not in line:
+                continue
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            m = d.get("message") or {}
+            u = m.get("usage") or {}
+            mid = m.get("id") or d.get("requestId")
+            model = m.get("model") or ""
+            ts = d.get("timestamp") or ""
+            if d.get("type") != "assistant" or not u or not mid or model.startswith("<"):
+                continue
+            try:
+                t = datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(IST)
+            except ValueError:
+                continue
+            day = t.strftime("%Y-%m-%d")
+            if day < keep or mid in seen:
+                continue
+            seen[mid] = day
+            cc = u.get("cache_creation") or {}
+            w1h = cc.get("ephemeral_1h_input_tokens", 0) or 0
+            wall = u.get("cache_creation_input_tokens", 0) or 0
+            w5m = max(wall - w1h, 0)
+            inp, rd, out = u.get("input_tokens", 0) or 0, u.get("cache_read_input_tokens", 0) or 0, u.get("output_tokens", 0) or 0
+            p = price(model, inp + rd + wall)
+            agg = days.setdefault(day, {"tok": 0, "usd": 0.0, "out": 0, "n": 0, "unpriced": 0})
+            agg["tok"] += inp + rd + wall + out
+            agg["out"] += out
+            agg["n"] += 1
+            if p:
+                usd = (inp * p[0] + w5m * p[1] + w1h * p[2] + rd * p[3] + out * p[4]) / 1e6
+                if u.get("speed") == "fast":
+                    usd *= 2  # fast mode doubles input and output rates on the models that have it
+                if u.get("inference_geo") == "us":
+                    usd *= 1.1
+                agg["usd"] += usd
+                mm = agg.setdefault("models", {})
+                mm[model] = mm.get(model, 0.0) + usd
+            else:
+                agg["unpriced"] += 1
+            if ts > last["t"]:
+                last.update(t=ts, model=model)
+        rec["off"] += end
+        files[path] = rec
+    for p in [p for p in files if p not in live]:
+        del files[p]
+    for k in [k for k in days if k < keep]:
+        del days[k]
+    for k in [k for k, v in seen.items() if v < keep]:
+        del seen[k]
+
+
+def iso_epoch(s):
+    try:
+        return int(datetime.fromisoformat(str(s).replace("Z", "+00:00")).timestamp())
+    except ValueError:
+        return 0
+
+
+def fetch_limits():
+    with open(CREDS) as f:
+        tok = json.load(f)["claudeAiOauth"]["accessToken"]
+    req = urllib.request.Request("https://api.anthropic.com/api/oauth/usage", headers={
+        "Authorization": "Bearer " + tok, "anthropic-beta": "oauth-2025-04-20", "User-Agent": "dash-collector"})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        j = json.load(r)
+    out = {}
+    for key, short in (("five_hour", "h5"), ("seven_day", "wk")):
+        w = j.get(key) or {}
+        if w.get("utilization") is not None:
+            out[short] = round(float(w["utilization"]))
+            out[short + "r"] = iso_epoch(w.get("resets_at"))
+    return out
+
+
+def fetch_fx():
+    for url, pick in FX_SOURCES:
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "dash-collector"})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                v = float(pick(json.load(r)))
+            if 40 < v < 200:  # sanity: refuse garbage rather than show a wild rupee figure
+                return v
+        except Exception:
+            continue
+    return None
+
+
+def main():
+    st = load_state()
+    scan(st)
+    now = int(time.time())
+    lim = st.get("lim") or {}
+    if LIMITS_ENABLED and now - st.get("lim_try", 0) >= LIMITS_EVERY:
+        st["lim_try"] = now
+        try:
+            got = fetch_limits()
+            if got:
+                lim = dict(got, ts=now)
+            st["lim_err"] = ""
+        except Exception as e:  # stale numbers stay, with their age; no token in the message
+            st["lim_err"] = type(e).__name__ + (f" {e.code}" if hasattr(e, "code") else "")
+    st["lim"] = lim
+    fx = st.get("fx") or {}
+    if now - fx.get("try", 0) >= FX_EVERY or not fx.get("r"):
+        fx["try"] = now
+        v = fetch_fx()
+        if v:
+            fx.update(r=round(v, 2), ts=now)
+        st["fx"] = fx
+    save_json(STATE, st, 0o600)
+
+    today = datetime.now(IST)
+    days = st["days"]
+    d0 = days.get(today.strftime("%Y-%m-%d"), {})
+    month = today.strftime("%Y-%m")
+    mo = [v for k, v in days.items() if k.startswith(month)]
+    week = [days.get((today - timedelta(days=i)).strftime("%Y-%m-%d"), {}) for i in range(7)]
+    out = {
+        "ts": now,
+        "tok": d0.get("tok", 0), "usd": round(d0.get("usd", 0.0), 2), "n": d0.get("n", 0),
+        "usd_mo": round(sum(v["usd"] for v in mo), 2), "tok_mo": sum(v["tok"] for v in mo),
+        "usd7": [round(v.get("usd", 0.0), 2) for v in reversed(week)],
+        "partial": bool(d0.get("unpriced")),
+        # the model that did most of today's work (by cost), not whichever helper call came last
+        "model": nice_model(max((d0.get("models") or {"": 0}).items(), key=lambda kv: kv[1])[0] or st["last"]["model"]),
+        "model_t": iso_epoch(st["last"]["t"]) if st["last"]["t"] else 0,
+        "fx": fx.get("r"),
+        "inr": round(d0.get("usd", 0.0) * fx["r"]) if fx.get("r") else None,
+        "inr_mo": round(sum(v["usd"] for v in mo) * fx["r"]) if fx.get("r") else None,
+        "inr7": [round(v.get("usd", 0.0) * fx["r"]) for v in reversed(week)] if fx.get("r") else None,
+        "lim": lim or None,
+        "lim_err": st.get("lim_err") or None,
+        "lim_on": LIMITS_ENABLED,
+    }
+    save_json(OUT, out)
+
+
+if __name__ == "__main__":
+    main()

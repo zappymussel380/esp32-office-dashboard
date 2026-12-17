@@ -1,0 +1,23 @@
+[Unit]
+Description=dash-aggregator (ESP32 office dashboard API)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=dash
+Group=dash
+WorkingDirectory=/opt/dash/app
+ExecStart=/opt/dash/venv/bin/python -m dash_agg.app
+Restart=always
+RestartSec=5
+# hardening
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/dash-agg
+ReadOnlyPaths=/etc/dash /var/lib/dash
+MemoryMax=300M
+
+[Install]
+WantedBy=multi-user.target

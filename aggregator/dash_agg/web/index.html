@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Office Dashboard</title>
+<style>
+  :root { --bg:#050505; --card:#101010; --raised:#181818; --line:#282828; --text:#ececec; --muted:#9a9a9a;
+          --faint:#5a5a5a; --accent:#ff4d4d; --green:#3ddc84; --amber:#ffb020; --red:#ff4d4d;
+          --blue:#5aa9f0; --warm:#f58a4c; --cool:#7cc0f8; --coral:#d97757; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.4 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { position:sticky; top:0; z-index:2; display:flex; align-items:center; gap:14px; padding:12px 20px;
+           background:rgba(5,5,5,.92); backdrop-filter:blur(8px); border-bottom:1px solid var(--line); }
+  header h1 { font-size:17px; margin:0; font-weight:650; letter-spacing:.2px; }
+  header .by { color:var(--accent); font-size:13px; }
+  header .sp { flex:1; }
+  header .meta { color:var(--muted); font-size:13px; }
+  .dot { width:8px; height:8px; border-radius:50%; display:inline-block; background:var(--faint); margin-right:6px; vertical-align:1px; }
+  .dot.ok { background:var(--green); } .dot.bad { background:var(--red); } .dot.warn { background:var(--amber); }
+  nav { display:flex; gap:6px; padding:10px 20px 0; flex-wrap:wrap; }
+  nav a { color:var(--muted); text-decoration:none; font-size:13px; padding:5px 11px; border:1px solid var(--line); border-radius:999px; }
+  nav a:hover { color:var(--text); border-color:var(--accent); }
+  main { padding:14px 20px 40px; max-width:1400px; margin:0 auto; }
+  section { margin-top:22px; scroll-margin-top:70px; }
+  section > h2 { font-size:20px; color:var(--text); font-weight:600; margin:0 0 12px; }
+  .grid { display:grid; gap:14px; grid-template-columns:repeat(auto-fill, minmax(290px, 1fr)); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px 18px; position:relative; }
+  .card.wide { grid-column:span 2; } @media (max-width:700px){ .card.wide { grid-column:auto; } }
+  .k { font-size:13px; color:var(--muted); font-weight:500; }
+  .big { font-size:34px; font-weight:650; line-height:1.1; margin:6px 0 2px; }
+  .mid { font-size:22px; font-weight:600; }
+  .muted { color:var(--muted); } .faint { color:var(--faint); } .red { color:var(--red); } .green { color:var(--green); } .amber { color:var(--amber); }
+  .row { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:7px 0; border-top:1px solid #1c1c1c; }
+  .row:first-of-type { border-top:0; }
+  .row .n { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .row .n { min-width:0; flex:1; } .row > span:last-child { white-space:nowrap; flex-shrink:0; }
+  .pill { font-size:11px; font-weight:650; letter-spacing:1px; padding:3px 9px; border-radius:999px; border:1px solid currentColor; white-space:nowrap; }
+  .bar { height:5px; background:#202020; border-radius:3px; overflow:hidden; margin-top:6px; }
+  .bar > i { display:block; height:100%; background:#c8c8c8; border-radius:3px; }
+  .bar.g > i { background:var(--green); } .bar.b > i { background:var(--blue); }
+  .warm { color:var(--warm); } .cool { color:var(--cool); } .coral { color:var(--coral); } .bar.a > i { background:var(--amber); } .bar.r > i { background:var(--red); }
+  .tiles { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-top:8px; }
+  .problem { padding:8px 0; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; }
+  .swatch { width:6px; height:18px; border-radius:3px; border:1px solid rgba(255,255,255,.25); display:inline-block; vertical-align:-4px; margin-right:10px; }
+  svg.spark { width:100%; height:46px; display:block; margin-top:8px; }
+  .alert { display:flex; gap:10px; align-items:center; padding:10px 14px; border-radius:12px; margin-bottom:8px;
+           border:1px solid var(--red); background:rgba(255,77,77,.1); }
+  .alert.dis { border-color:var(--line); background:var(--card); color:var(--muted); }
+  #err { display:none; color:var(--red); padding:10px 20px; }
+  footer { color:var(--faint); font-size:12px; text-align:center; padding:20px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Office Dashboard</h1><span class="by">by Rishabh</span>
+  <span class="sp"></span>
+  <span class="meta" id="status"><span class="dot"></span>loading…</span>
+</header>
+<nav>
+  <a href="#today">Today</a><a href="#services">Services</a><a href="#storage">Storage</a><a href="#media">Media</a>
+  <a href="#printer">Printer</a><a href="#power">Power</a><a href="#claude">Claude</a>
+</nav>
+<div id="err"></div>
+<main>
+  <div id="alerts"></div>
+  <section id="today"><h2>Today</h2><div class="grid" id="g-today"></div></section>
+  <section id="services"><h2>Services</h2><div class="grid" id="g-services"></div></section>
+  <section id="storage"><h2>Storage</h2><div class="grid" id="g-storage"></div></section>
+  <section id="media"><h2>Media</h2><div class="grid" id="g-media"></div></section>
+  <section id="printer"><h2>Printer</h2><div class="grid" id="g-printer"></div></section>
+  <section id="power"><h2>Power</h2><div class="grid" id="g-power"></div></section>
+  <section id="claude"><h2>Claude</h2><div class="grid" id="g-claude"></div></section>
+</main>
+<script>
+"use strict";
+const TZ = "Asia/Kolkata";
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const num = (v, d = 0) => (typeof v === "number" ? v.toLocaleString("en-IN", {maximumFractionDigits: d}) : "–");
+const fmtTime = (t, opts) => new Date(t * 1000).toLocaleString("en-IN", {timeZone: TZ, ...opts});
+const hm = (t) => fmtTime(t, {hour: "2-digit", minute: "2-digit", hour12: false});
+const day = (t) => fmtTime(t, {weekday: "short", day: "2-digit", month: "short"});
+const lvl = (v, w, c) => (v >= c ? "r" : v >= w ? "a" : "g");
+const bar = (pct, cls = "") => `<div class="bar ${cls}"><i style="width:${Math.max(0, Math.min(100, pct || 0))}%"></i></div>`;
+const pill = (txt, color) => `<span class="pill ${color}">${esc(txt)}</span>`;
+const card = (title, body, extra = "", wide = false) =>
+  `<div class="card${wide ? " wide" : ""}"><div style="display:flex;justify-content:space-between;align-items:center"><span class="k">${esc(title)}</span>${extra}</div>${body}</div>`;
+const ago = (ts) => { const s = Date.now() / 1000 - ts; return s < 90 ? "just now" : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`; };
+const stale = (sec, limit) => sec && sec.ts && Date.now() / 1000 - sec.ts > limit ? `<span class="red" style="font-size:12px">stale · ${ago(sec.ts)}</span>` : "";
+const rate = (b) => b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB/s` : b >= 1e3 ? `${Math.round(b / 1e3)} KB/s` : `${Math.round(b || 0)} B/s`;
+const eta = (s) => s < 0 ? "–" : s >= 86400 ? `${Math.floor(s / 86400)}d ${Math.floor(s % 86400 / 3600)}h` : s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m` : `${Math.ceil(s / 60)}m`;
+const WX = {0:"Clear",1:"Mostly clear",2:"Partly cloudy",3:"Cloudy",45:"Fog",48:"Fog",51:"Drizzle",53:"Drizzle",55:"Drizzle",61:"Rain",63:"Rain",65:"Heavy rain",80:"Showers",81:"Showers",82:"Heavy showers",95:"Thunderstorm",96:"Thunderstorm",99:"Thunderstorm"};
+const healthCls = (h) => ["healthy","running"].includes(h) ? "g" : ["starting","nohc"].includes(h) ? "a" : "r";
+
+function today(d) {
+  const a = d.ambient || {}, now = Date.now() / 1000;
+  let h = card("Now", `<div class="big">${fmtTime(now, {hour: "2-digit", minute: "2-digit", hour12: false})}</div>
+    <div class="muted">${fmtTime(now, {weekday: "long", day: "numeric", month: "long"})}</div>
+    <div class="faint" style="margin-top:6px">Sunrise ${esc((a.sun || [])[0] || "–")} · Sunset ${esc((a.sun || [])[1] || "–")}</div>`);
+  const aqiC = a.aqi > 150 ? "red" : a.aqi > 100 ? "amber" : "green";
+  h += card("Weather", `<div class="big">${num(a.temp)}°C</div><div class="muted">${esc(WX[a.code] || "–")} · ${num(a.hum)}% humidity</div>
+    <div class="faint" style="margin-top:6px"><span class="warm">High ${num(a.hi)}°</span> · <span class="cool">Low ${num(a.lo)}°</span> · Rain ${num(a.rain)}%</div>
+    <div class="tiles">${(a.hrs || []).map(([hr, t, c, r]) => `<div><div class="k">${String(hr).padStart(2, "0")}:00</div><div class="mid ${t < 16 ? "cool" : t >= 28 ? "warm" : ""}">${num(t)}°</div><div class="faint" style="font-size:12px">${esc(WX[c] || "")} · ${r}%</div></div>`).join("")}</div>`,
+    a.aqi != null ? pill(`AQI ${a.aqi}`, aqiC) : "", true);
+  const jf = a.jf || [];
+  h += card("Now playing", jf.length ? jf.map((s) => `<div class="row" style="display:block"><div style="display:flex;justify-content:space-between"><span class="n"><b>${esc(s.title)}</b> <span class="muted">${esc(s.sub)}</span></span><span class="muted">${esc(s.user)}${s.paused ? " · paused" : ""}</span></div>${bar(s.pct, s.paused ? "a" : "b")}</div>`).join("")
+    : `<div class="faint" style="margin-top:10px">Nothing playing right now</div>`);
+  $("g-today").innerHTML = h;
+}
+
+function services(d) {
+  const h = d.homelab || {}, host = h.host || {}, ph = h.pihole || {}, wan = h.wan || {};
+  let out = card("Tortuga", `<div class="tiles">
+      <div><div class="k">CPU</div><div class="mid">${num(host.cpu)}%</div>${bar(host.cpu, lvl(host.cpu, 70, 90))}<div class="faint" style="font-size:12px">load ${num(host.load, 2)}</div></div>
+      <div><div class="k">Memory</div><div class="mid">${num(host.ram)}%</div>${bar(host.ram, lvl(host.ram, 80, 92))}</div>
+      <div><div class="k">CPU temp</div><div class="mid">${num(host.temp)}°C</div>${bar(host.temp, lvl(host.temp, 70, 85))}</div></div>
+      <div class="faint" style="margin-top:10px">Up ${Math.floor((host.up || 0) / 86400)}d ${Math.floor((host.up || 0) % 86400 / 3600)}h since reboot</div>`, stale(host, 900));
+  const probs = [];
+  if (wan.up === false) probs.push(["Internet", "down", ""]);
+  if (ph.on === false) probs.push(["Pi-hole", "blocking paused", "warn"]);
+  (h.lxc || []).forEach((x) => probs.push([`LXC ${x.id} ${x.name}`, x.st || "not running", ""]));
+  (h.ctr || []).forEach((c) => probs.push([`${c.name} · ${c.lxc}`, c.h || "unknown", healthCls(c.h) === "a" ? "warn" : ""]));
+  const nl = h.lxc_n ?? 0, nc = h.ctr_n ?? 0;
+  const badL = (h.lxc || []).length, badC = (h.ctr || []).filter((c) => healthCls(c.h) !== "g").length;
+  out += card("Health", probs.length ? probs.map(([n, w, c]) => `<div class="problem ${c}"><span>${esc(n)}</span><span class="${c ? "amber" : "red"}">${esc(w)}</span></div>`).join("")
+      : `<div style="display:flex;gap:14px;align-items:center;margin-top:14px"><span class="green" style="font-size:22px">✓</span><div><div class="mid">Everything is running</div><div class="muted">${nl} LXCs and ${nc} containers</div></div></div>`,
+    `<span class="${probs.length ? "red" : "muted"}" style="font-size:12px">${nl - badL}/${nl} LXC · ${nc - badC}/${nc} containers</span>`);
+  const sp = ph.spark || [], mx = Math.max(1, ...sp);
+  const pts = sp.map((v, i) => `${(i / Math.max(1, sp.length - 1)) * 300},${44 - (v / mx) * 40}`).join(" ");
+  out += card("Pi-hole", `<div style="display:flex;gap:30px"><div><div class="big">${num(ph.q)}</div><div class="k">queries today</div></div>
+      <div><div class="big">${num(ph.pct, 1)}%</div><div class="k">blocked</div></div></div>
+      <svg class="spark" viewBox="0 0 300 46" preserveAspectRatio="none"><polyline fill="none" stroke="#5aa9f0" stroke-width="2" points="${pts}"/></svg>
+      <div class="row" style="border-top:1px solid var(--line);margin-top:8px"><span class="muted">${num(ph.cl)} clients</span><span>Internet ${wan.up ? `<span>${num(wan.ms)} ms</span>` : `<span class="red">down</span>`}</span></div>`,
+    ph.on === false ? pill("PAUSED", "amber") : "");
+  $("g-services").innerHTML = out;
+}
+
+function storage(d) {
+  const h = d.homelab || {};
+  const drives = (h.drives || []).map((x) => {
+    const sleep = x.state === "standby", t = x.temp;
+    const st = x.fault ? `<span class="red">Failed</span>` : sleep ? `<span class="faint">asleep${x.seen ? " · " + esc(day(x.seen)) : ""}</span>` : x.smart === "ok" ? `<span class="muted">OK</span>` : `<span class="amber">${esc(x.smart)}</span>`;
+    const tc = sleep ? "faint" : t >= 55 ? "red" : t >= 46 ? "amber" : "";
+    return `<div class="row"><span class="n">${x.fault ? `<span class="dot bad"></span>` : !sleep && x.smart !== "ok" ? `<span class="dot warn"></span>` : ""}${esc(x.name)} <span class="faint">${esc(x.dev)}</span></span>
+      <span style="display:flex;gap:18px"><span class="${tc}">${t != null ? t + "°C" : "–"}</span>${st}<span class="muted" style="min-width:70px;text-align:right">${x.poh != null ? num(x.poh) + " h" : "–"}</span></span></div>`;
+  }).join("");
+  let out = card("Drives", drives, "", true);
+  out += card("Arrays", (h.arrays || []).map((a) => `<div class="row"><span><b>${esc(a.name)}</b><br><span class="${a.ok ? "muted" : "red"}" style="font-size:13px">${a.ok ? esc(a.type) + " · scrub " + esc(a.scrub) : esc(a.note || "problem")}</span></span>${a.ok ? "" : pill("DEGRADED", "red")}</div>`).join(""));
+  const gb = (v) => v >= 1000 ? `${(v / 1000).toFixed(1)} TB` : `${v} GB`;
+  out += card("Space used", (h.space || []).map((s) => { const p = s.s ? Math.round(100 * s.u / s.s) : 0;
+      return `<div class="row" style="display:block"><div style="display:flex;justify-content:space-between"><span>${esc(s.n)}</span><span class="muted">${gb(s.u)} / ${gb(s.s)} · ${p}%</span></div>${bar(p, lvl(p, 80, 92))}</div>`; }).join(""));
+  $("g-storage").innerHTML = out;
+}
+
+function media(d) {
+  const m = d.media || {}, dl = m.dl || {}, lib = m.lib || {};
+  let out = card("Downloads", `<div style="display:flex;justify-content:space-between;align-items:baseline"><div class="big">${dl.down ? rate(dl.down) : `<span class="muted">Idle</span>`}</div><span class="muted">↑ ${rate(dl.up)} seeding</span></div>
+    ${(dl.items || []).map((i) => `<div class="row" style="display:block"><div style="display:flex;justify-content:space-between;gap:10px"><span class="n">${esc(i.n)}</span><span class="muted">${i.p}% · ${eta(i.eta)}</span></div>${bar(i.p, "b")}</div>`).join("") || `<div class="faint">Nothing downloading right now</div>`}`,
+    `<span class="muted" style="font-size:12px">${num(dl.n)} active ${stale(m, 600)}</span>`, true);
+  out += card("Library", `<div class="tiles"><div><div class="big">${num(lib.mv)}</div><div class="k">movies</div></div><div><div class="big">${num(lib.sr)}</div><div class="k">series</div></div><div><div class="big">${num(lib.ep)}</div><div class="k">episodes</div></div></div>
+    <div class="muted" style="margin-top:12px">Waiting to download: ${num((m.tv || {}).q)} episodes · ${num((m.mv || {}).q)} movies</div>`);
+  const tv = ((m.tv || {}).next || []).map((e) => `<div class="row"><span class="n">${e.f ? "✓ " : ""}<b>${esc(e.s)}</b> <span class="muted">${esc(e.e)}</span></span><span class="muted">${esc(day(e.t))}</span></div>`).join("");
+  const kinds = {digital: "digital", disc: "on disc", cinema: "in cinemas"};
+  const mv = ((m.mv || {}).next || []).map((e) => `<div class="row"><span class="n">${e.f ? "✓ " : ""}<b>${esc(e.n)}</b> <span class="muted">${esc(kinds[e.k] || "")}</span></span><span class="muted">${esc(day(e.t))}</span></div>`).join("");
+  out += card("Coming up", `${tv ? `<div class="k" style="margin-top:10px">TV</div>${tv}` : ""}${mv ? `<div class="k" style="margin-top:10px">Movies</div>${mv}` : ""}${!tv && !mv ? `<div class="faint">Nothing scheduled</div>` : ""}`);
+  $("g-media").innerHTML = out;
+}
+
+function printer(d) {
+  const p = d.printer || {};
+  const stC = p.st === "failed" ? "red" : p.st === "printing" ? "" : "muted";
+  let out = card(p.name || "Printer", `<div class="mid ${stC}" style="margin-top:6px;text-transform:capitalize">${esc(p.st || "–")}</div>
+    <div class="muted n" style="margin-top:4px">${esc((p.job || "").replace(/\+/g, " "))}</div>${bar(p.pct, p.st === "failed" ? "r" : p.st === "paused" ? "a" : p.st === "finished" ? "g" : "b")}
+    <div class="faint" style="margin-top:8px">${num(p.pct)}% · layer ${num((p.layer || [])[0])}/${num((p.layer || [])[1])}${p.rem ? " · " + eta(p.rem) + " left" : ""}</div>
+    <div class="faint">Nozzle ${num((p.noz || [])[0])}°C · Bed ${num((p.bed || [])[0])}°C</div>
+    ${(p.hms || []).map((x) => `<div class="problem"><span>${esc(typeof x === "string" ? x : x.msg)}</span></div>`).join("")}
+    ${(p.fil || []).map((f) => `<div class="row"><span><span class="swatch" style="background:#${esc(f.c)}"></span>${esc(f.s)} ${esc(f.t)}</span><span class="muted">${num(f.g, 1)} g</span></div>`).join("")}`,
+    stale(p, 120));
+  out += card("Queue", (p.queue || []).map((q) => `<div class="row"><span class="n"><span class="swatch" style="background:#${esc(q.c)}"></span>${esc(q.n)}<br><span class="faint" style="font-size:12px;margin-left:22px">${esc(q.f)} · ${num(q.g)} g · ${eta(q.t)} · ${esc(q.p)}</span></span><span class="muted" style="font-size:13px">${q.m ? "Needs a manual start" : "Starts automatically"}</span></div>`).join("") || `<div class="faint" style="margin-top:10px">The queue is empty</div>`,
+    (p.qn ? `<span class="muted" style="font-size:12px">${num(p.qn)} job${p.qn === 1 ? "" : "s"}</span>` : ""));
+  $("g-printer").innerHTML = out;
+}
+
+function power(d) {
+  const pw = d.power || {}, p = pw.p110 || {};
+  let out = card("Printer plug", `<div class="big">${num(p.w, 1)} W</div>
+    <div class="row"><span class="muted">Today</span><span>${num(p.today, 2)} kWh · ₹${num(p.cost_today, 2)}</span></div>
+    <div class="row"><span class="muted">This month</span><span>${num(p.month, 1)} kWh · ₹${num(p.cost_month, 0)}</span></div>`,
+    (p.on === false ? pill("SWITCHED OFF", "muted") : "") + stale(p, 300));
+  (pw.apdcl || []).forEach((a) => {
+    const c = a.bal < 0 ? "red" : a.bal < 100 ? "amber" : "";
+    out += card(`Electricity, ${a.label.toLowerCase()}`, `<div class="big ${c}">₹${num(a.bal, 0)}</div>
+      <div class="muted">about ${num(a.days)} days left</div>
+      <div class="row"><span class="muted">Yesterday</span><span>${num(a.y_units, 1)} units · ₹${num(a.y_rs, 0)}</span></div>
+      <div class="faint" style="font-size:12px">updated ${a.ts ? esc(day(a.ts)) + ", " + esc(hm(a.ts)) : "–"}</div>`);
+  });
+  $("g-power").innerHTML = out;
+}
+
+function claude(d) {
+  const c = d.claude || {}, lim = c.lim, now = Date.now() / 1000;
+  const inr = typeof c.inr === "number" && Array.isArray(c.inr7);  // rupees at the day's reference rate when known
+  const usd = (v) => (typeof v !== "number" ? "–" : inr ? `₹${num(v)}` : v >= 100 ? `$${v.toFixed(0)}` : `$${v.toFixed(2)}`);
+  const tok = (v) => v >= 1e9 ? `${(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `${Math.round(v / 1e3)}K` : num(v);
+  const resets = (t, short) => !t ? "" : t - now < 60 ? "resets now" : short || t - now < 86400 ? `resets in ${eta(t - now)}`
+    : `resets ${fmtTime(t, {weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false})}`;
+  const tone = (v) => v >= 95 ? "red" : v >= 80 ? "amber" : "";
+  const meter = (label, v, t, short) => `<div class="row" style="display:block"><div style="display:flex;justify-content:space-between">
+    <span>${label}</span><span class="${tone(v)}">${num(v)}%</span></div>${bar(v, lvl(v, 80, 95))}<div class="faint" style="font-size:12px">${esc(resets(t, short))}</div></div>`;
+  let out = card("Plan limits", lim ? meter("5-hour", lim.h5, lim.h5r, true) + meter("Weekly", lim.wk, lim.wkr, false)
+      + `<div class="faint" style="font-size:12px;margin-top:6px">updated ${esc(ago(lim.ts))}</div>`
+    : `<div class="faint" style="margin-top:10px">Plan limits aren't being fetched yet</div>`);
+  out += card("Today", `<div class="big coral">${usd(inr ? c.inr : c.usd)}</div><div class="muted">API equivalent · ${tok(c.tok || 0)} tokens</div>
+    <div class="row"><span class="muted">Model</span><span>${esc(c.mdl || "–")}</span></div>
+    <div class="row"><span class="muted">This month</span><span>${usd(inr ? c.inr_mo : c.usd_mo)}</span></div>${inr ? `<div class="faint" style="font-size:12px">at ₹${num(c.fx, 2)} per US dollar (${esc("$" + num(c.usd, 2))} today)</div>` : ""}`, stale(c, 900));
+  const d7 = (inr ? c.inr7 : c.usd7) || [], mx = Math.max(0.01, ...d7);
+  out += card("Last 7 days", `<div style="display:flex;align-items:flex-end;gap:8px;height:110px;margin-top:12px">${d7.map((v, i) =>
+    `<div style="flex:1;text-align:center"><div class="faint" style="font-size:11px">${v >= (inr ? 0.5 : 0.005) ? usd(v) : ""}</div>
+     <div style="height:${Math.max(2, Math.round(v * 80 / mx))}px;background:var(--coral);opacity:${i === d7.length - 1 ? 1 : 0.6};border-radius:3px"></div>
+     <div class="faint" style="font-size:11px;margin-top:4px">${i === d7.length - 1 ? "Today" : esc(fmtTime(now - (d7.length - 1 - i) * 86400, {weekday: "short"}))}</div></div>`).join("")}</div>`);
+  $("g-claude").innerHTML = out;
+}
+
+function alerts(d) {
+  $("alerts").innerHTML = (d.alerts || []).map((a) => `<div class="alert ${a.dis ? "dis" : ""}"><span class="dot ${a.dis ? "" : a.sev === "crit" ? "bad" : "warn"}"></span><span>${esc(a.msg)}</span>${a.dis ? `<span class="faint" style="margin-left:auto">seen</span>` : ""}</div>`).join("");
+}
+
+async function load() {
+  try {
+    const r = await fetch("web/v1/dash", {cache: "no-store"});
+    if (!r.ok) throw new Error(`server answered ${r.status}`);
+    const d = await r.json();
+    for (const f of [alerts, today, services, storage, media, printer, power, claude]) {
+      try { f(d); } catch (e) { console.error(f.name, e); }
+    }
+    const active = (d.alerts || []).filter((a) => !a.dis).length;
+    $("status").innerHTML = `<span class="dot ${active ? "bad" : "ok"}"></span>${active ? active + " alert" + (active > 1 ? "s" : "") + " · " : ""}updated ${esc(hm(d.ts))} IST${d.fw ? " · firmware " + esc(d.fw) : ""}`;
+    $("err").style.display = "none";
+  } catch (e) {
+    $("err").textContent = `Could not load data: ${e.message}`;
+    $("err").style.display = "block";
+    $("status").innerHTML = `<span class="dot bad"></span>offline`;
+  }
+}
+load();
+setInterval(load, 15000);
+</script>
+</body>
+</html>
