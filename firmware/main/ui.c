@@ -45,7 +45,7 @@ volatile int g_qstart_id;
 #define C_CORAL   lv_color_hex(0xD97757)
 /* Page identity: each page has its own hue for its nav tab, card tint, card border and card labels,
  * so you know where you are at a glance. It never colours data. */
-static const uint32_t PAGE_HUE[] = {0x4FB3FF, 0x2EC4B6, 0x9B7CFF, 0xE45FD0, 0xFF8A3D, 0xFF8A3D, 0xF5D547, 0xE07A5F};
+static const uint32_t PAGE_HUE[] = {0x4FB3FF, 0x2EC4B6, 0x9B7CFF, 0xE45FD0, 0xFF8A3D, 0xFF8A3D, 0x7A86FF, 0xE07A5F};
 static lv_color_t s_hue;          /* hue of the page being built */
 static bool s_hue_on;
 #define C_WHITE   lv_color_hex(0xFFFFFF)
@@ -1216,15 +1216,19 @@ static void build_nav(lv_obj_t *scr)
         lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(b, nav_pressed, LV_EVENT_PRESSED, (void *)(intptr_t)i); /* on touch-down: no wait */
         s_nav[i] = b;
-        /* active tab: tinted pill with an accent glow */
-        s_nav_hl[i] = rect(b, 8, 7, w - 16, NAV_H - 14, C_ACCENT, 12);
+        int lw = lv_text_get_width(names[i], strlen(names[i]), F_SMALL, 0);
+        int icw = syms[i] ? lv_text_get_width(syms[i], strlen(syms[i]), &lv_font_montserrat_20, 0) : 22;
+        int cw = icw + 6 + lw;                       /* icon + gap + label */
+        int ix = (w - cw) / 2, iy = 18;
+        /* active tab: tinted pill hugging the icon and label, with even padding (at most 2 px from the tab edge) */
+        int pad = (w - 4 - cw) / 2;
+        if (pad > 10) pad = 10;
+        s_nav_hl[i] = rect(b, ix - pad, 7, cw + 2 * pad, NAV_H - 14, C_ACCENT, 12);
         lv_obj_set_style_bg_opa(s_nav_hl[i], 30, 0);
         lv_obj_set_style_border_color(s_nav_hl[i], C_ACCENT, 0);
         lv_obj_set_style_border_opa(s_nav_hl[i], 90, 0);
         lv_obj_set_style_border_width(s_nav_hl[i], 1, 0);
         show(s_nav_hl[i], false);
-        int lw = lv_text_get_width(names[i], strlen(names[i]), F_SMALL, 0);
-        int ix = (w - (20 + 6 + lw)) / 2, iy = 18;
         if (syms[i]) {
             s_nav_ico[i][0] = lbl(b, &lv_font_montserrat_20, C_MUTED, ix, iy - 2, syms[i]);
             s_nav_ico_n[i] = 1;
@@ -1249,7 +1253,7 @@ static void build_nav(lv_obj_t *scr)
             s_nav_ico[i][3] = rect(b, ix + 6, iy + 15, 10, 3, C_MUTED, 1);
             s_nav_ico_n[i] = 4;
         }
-        s_nav_l[i] = lbl(b, F_SMALL, C_MUTED, ix + 26, iy + 1, names[i]);
+        s_nav_l[i] = lbl(b, F_SMALL, C_MUTED, ix + icw + 6, iy + 1, names[i]);
     }
 }
 
